@@ -1,16 +1,61 @@
 (()=>{const $=(s,r=document)=>r.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])), mediaPath=v=>{const x=String(v??'').trim();if(!x)return '';if(/^(?:https?:)?\/\//i.test(x)||x.startsWith('data:')||x.startsWith('blob:'))return x;return '/'+x.replace(/^\.?\/+/, '')};
 const get=async n=>{const r=await fetch('data/'+n+'.json',{cache:'no-store'});if(!r.ok)throw Error(n);return r.json()};
-function accordion(items,category){return items.filter(x=>x.enabled!==false&&x.category===category).map((x,i)=>`<div class="acc-item ${i===0?'open':''} fade"><button class="acc-btn"><span>${esc(x.title)}</span><span class="plus">＋</span></button><div class="acc-content"><div class="acc-content-inner">${String(x.content||'').split(/\n\n+/).map(p=>`<p>${esc(p)}</p>`).join('')}</div></div></div>`).join('')}
-async function init(){try{const [hero,rooms,fac,attr,pol,faq,site,seo,news,blog]=await Promise.all(['hero','rooms','facilities','attractions','policies','faq','site','seo','news','blog'].map(get));
+// CMS policies are rendered independently: failure in another collection must not
+// prevent current booking terms from being shown. All CMS values are escaped.
+const policySections = [['#policy .accordion','住宿須知'],['#booking .accordion','訂房政策']];
+function policyText(content){
+ const blocks=[];let paragraph=[],rules=[];
+ const flushParagraph=()=>{if(paragraph.length){blocks.push('<p>'+paragraph.map(esc).join('<br>')+'</p>');paragraph=[]}};
+ const flushRules=()=>{if(rules.length){blocks.push('<div class="info-list dining-rules">'+rules.map(line=>'<span>'+esc(line)+'</span>').join('')+'</div>');rules=[]}};
+ String(content??'').split(/\r?\n/).forEach(raw=>{
+  const line=raw.trim();
+  if(!line){flushParagraph();flushRules();return}
+  if(/^[✓✕]\s*/u.test(line)){flushParagraph();rules.push(line)}
+  else{flushRules();paragraph.push(line)}
+ });
+ flushParagraph();flushRules();return blocks.join('');
+}
+function refundTable(item,baselineTable){
+ const rows=item.refund_rows;
+ if(rows!=null&&!Array.isArray(rows))throw Error('Invalid refund_rows');
+ if(rows?.length){
+  if(rows.some(r=>!r||typeof r.timing!=='string'||!r.timing.trim()||typeof r.deduction!=='string'||!r.deduction.trim()))throw Error('Invalid refund table row');
+  return '<table class="policy-table"><thead><tr><th scope="col">取消時間</th><th scope="col">扣除訂金比例</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.timing)+'</td><td>'+esc(r.deduction)+'</td></tr>').join('')+'</tbody></table>';
+ }
+ // Older CMS records lacked a table field; retain the seven embedded rows
+ // rather than silently losing the refund schedule when loading that schema.
+ return item.category==='訂房政策'&&item.title.replace(/^💳\s*/u,'').trim()==='取消訂房' ? baselineTable : '';
+}
+function renderPolicies(pol){
+ if(!Array.isArray(pol?.items)||pol.items.some(x=>!x||!policySections.some(([,c])=>x.category===c)||typeof x.title!=='string'||!x.title.trim()||typeof x.content!=='string'))throw Error('Invalid policy data');
+ const baselineTable=$('#booking .policy-table')?.outerHTML||'';
+ // Construct both sections first; malformed data leaves the embedded policy intact.
+ const updates=policySections.map(([selector,category])=>{
+  const root=$(selector);
+  const openTitles=new Set(Array.from(root?.querySelectorAll('.acc-item.open .acc-btn span:first-child')||[],n=>n.textContent));
+  const items=pol.items.filter(x=>x.enabled!==false&&x.category===category);
+  const cards=items.map(x=>{
+   const open=openTitles.has(x.title);
+   return `<div class="acc-item ${open?'open ':''}fade"><button class="acc-btn" type="button" aria-expanded="${open}"><span>${esc(x.title)}</span><span class="plus">＋</span></button><div class="acc-content" aria-hidden="${!open}"><div class="acc-content-inner">${refundTable(x,baselineTable)}${policyText(x.content)}</div></div></div>`;
+  }).join('');
+  return {root,cards};
+ });
+ updates.forEach(({root,cards})=>{if(root)root.innerHTML=cards});
+}
+async function initPolicies(){
+ try{
+  renderPolicies(await get('policies'));
+  document.documentElement.dataset.policiesReady='true';
+  window.dispatchEvent(new CustomEvent('meiyuan:content-updated'));
+ }catch(e){console.warn('CMS policy fallback: using embedded policy content',e)}
+}
+async function init(){void initPolicies();try{const [hero,rooms,fac,attr,faq,site,seo,news,blog]=await Promise.all(['hero','rooms','facilities','attractions','faq','site','seo','news','blog'].map(get));
  document.title=seo.title; $('meta[name=description]')?.setAttribute('content',seo.description);$('meta[name=keywords]')?.setAttribute('content',seo.keywords);$('meta[property="og:title"]')?.setAttribute('content',seo.title);$('meta[property="og:description"]')?.setAttribute('content',seo.description);$('meta[property="og:image"]')?.setAttribute('content',new URL(mediaPath(seo.og_image),location.origin));
  $('.hero .kicker')&&( $('.hero .kicker').textContent=hero.kicker);$('.hero h1')&&($('.hero h1').textContent=hero.title);$('.hero-sub')&&($('.hero-sub').textContent=hero.subtitle);$('.hero-text')&&($('.hero-text').textContent=hero.description);
  const heroEl=$('.hero'); if(heroEl&&hero.slides?.length){heroEl.querySelectorAll('.slide').forEach(x=>x.remove());hero.slides.forEach((x,i)=>{const d=document.createElement('div');d.className='slide'+(i?'':' active');d.style.backgroundImage=`url("${mediaPath(x.image)}")`;d.setAttribute('role','img');d.setAttribute('aria-label',x.alt||hero.title);heroEl.prepend(d)})}
  const rc=$('#rooms .room-carousel');if(rc){const controls=rc.querySelector('.slider-controls');rc.querySelectorAll('.room-slide').forEach(x=>x.remove());rooms.rooms.filter(x=>x.enabled!==false).forEach((x,i)=>{const a=document.createElement('article');a.className='room-slide'+(i?'':' active');a.innerHTML=`<img src="${esc(mediaPath(x.image))}" alt="${esc(x.alt||x.name)}" loading="lazy" decoding="async"><div class="room-info"><h3>${esc(x.name)}</h3><div class="tags"><span class="tag">${esc(x.capacity)}</span>${(x.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div><p>${esc(x.description)}</p></div>`;rc.insertBefore(a,controls)})}
  const fg=$('#services .facility-groups');if(fg)fg.innerHTML=fac.groups.filter(x=>x.enabled!==false).map(x=>`<article class="facility-group"><span class="facility-icon">${esc(x.icon)}</span><h3>${esc(x.name)}</h3><p class="facility-desc">${esc(x.description)}</p><ul>${(x.items||[]).map(i=>`<li>${esc(i)}</li>`).join('')}</ul></article>`).join('');
  const ag=$('#attractions .attraction-grid');if(ag)ag.innerHTML=attr.attractions.filter(x=>x.enabled!==false).map(x=>`<article class="attraction-card"><div class="attraction-media"><img src="${esc(mediaPath(x.image))}" alt="${esc(x.name)}代表照片" loading="lazy" decoding="async"></div><div class="attraction-body"><small>${esc(x.travel_time)}</small><h3>${esc(x.name)}</h3><p>${esc(x.description)}</p><a class="maps-btn" href="${esc(x.map_url)}" target="_blank" rel="noopener noreferrer">Google Maps 導航</a></div></article>`).join('');
- /* Preserve the complete production accommodation and booking policy HTML.
-    CMS policy data remains editable in the backend, but does not overwrite these
-    rich sections until a renderer supports their tables and formatted rule lists. */
  const fa=$('#faq .accordion');
  if(fa){
   const faqItems=(faq?.items||[]).filter(x=>x.enabled!==false);

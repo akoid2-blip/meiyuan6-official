@@ -120,7 +120,16 @@ collections:
               - {label: 顯示, name: enabled, widget: boolean, default: true}
               - {label: 分類, name: category, widget: select, options: [住宿須知, 訂房政策]}
               - {label: 標題, name: title, widget: string}
-              - {label: 內容, name: content, widget: text}
+              - {label: 內容, name: content, widget: text, hint: "每行以 ✓ 或 ✕ 開頭可呈現規範清單；空行分隔段落。"}
+              - label: 取消訂房比例表（選填）
+                name: refund_rows
+                widget: list
+                required: false
+                summary: "{{fields.timing}}｜{{fields.deduction}}"
+                hint: "僅取消訂房項目需要；既有七列比例已保留。其他項目可留空。"
+                fields:
+                  - {label: 取消時間, name: timing, widget: string}
+                  - {label: 扣除訂金比例, name: deduction, widget: string}
 
   - name: faq
     label: 常見問題
